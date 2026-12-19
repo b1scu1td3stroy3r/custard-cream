@@ -5,7 +5,9 @@ import codecs
 import re
 import urllib.parse
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 console = Console()
 
@@ -18,6 +20,14 @@ HASH_SIGNATURES = {
     128: ["SHA-512", "SHA3-512"]
 }
 
+def readable(data: bytes):
+    """Return the decoded text, or None if the bytes aren't printable UTF-8."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if text and all(c.isprintable() or c in "\r\n\t" for c in text) else None
+
 def identify_hashes(text: str, table: Table):
     clean = text.strip()
     if re.fullmatch(r"^[a-fA-F0-9]+$", clean):
@@ -28,9 +38,10 @@ def identify_hashes(text: str, table: Table):
 
 def try_base64(text: str, table: Table):
     try:
-        decoded = base64.b64decode(text.encode("utf-8"), validate=True).decode("utf-8", errors="replace")
-        if decoded and decoded != text:
-            table.add_row("Base64", decoded, "Successfully decoded standard Base64")
+        clean = text.strip().replace("-", "+").replace("_", "/").rstrip("=")
+        decoded = readable(base64.b64decode(clean + "=" * (-len(clean) % 4), validate=True))
+        if decoded:
+            table.add_row("Base64", Text(decoded), "Decoded standard or URL-safe Base64")
     except Exception:
         pass
 
@@ -38,9 +49,9 @@ def try_hex(text: str, table: Table):
     clean = text.strip().replace(" ", "").replace("0x", "")
     if len(clean) % 2 == 0 and re.fullmatch(r"^[a-fA-F0-9]+$", clean):
         try:
-            decoded = bytes.fromhex(clean).decode("utf-8", errors="replace")
+            decoded = readable(bytes.fromhex(clean))
             if decoded:
-                table.add_row("Hexadecimal", decoded, "Decoded from byte array")
+                table.add_row("Hexadecimal", Text(decoded), "Decoded from byte array")
         except Exception:
             pass
 
@@ -50,23 +61,23 @@ def try_binary(text: str, table: Table):
         try:
             chars = [chr(int(clean[i:i+8], 2)) for i in range(0, len(clean), 8)]
             decoded = "".join(chars)
-            table.add_row("Binary (ASCII)", decoded, "Decoded from 8-bit blocks")
+            table.add_row("Binary (ASCII)", Text(decoded), "Decoded from 8-bit blocks")
         except Exception:
             pass
 
 def try_rot13(text: str, table: Table):
     decoded = codecs.decode(text, "rot_13")
     if decoded != text:
-        table.add_row("ROT13 / Caesar", decoded, "Shifted alphabet by 13 positions")
+        table.add_row("ROT13 / Caesar", Text(decoded), "Shifted alphabet by 13 positions")
 
 def try_url(text: str, table: Table):
     decoded = urllib.parse.unquote(text)
     if decoded != text:
-        table.add_row("URL Decoding", decoded, "Decoded percent-encoded characters")
+        table.add_row("URL Decoding", Text(decoded), "Decoded percent-encoded characters")
 
 def analyse_string(target: str):
     console.print(f"\n[bold green]CustardCream[/bold green] [dim]CTF Decoder v1.0.0[/dim]")
-    console.print(f"Analysing input: [bold cyan]{target}[/bold cyan]\n")
+    console.print(f"Analysing input: [bold cyan]{escape(target)}[/bold cyan]\n")
 
     table = Table(title="Encoding & Hash Analysis")
     table.add_column("Type", style="cyan", no_wrap=True)
